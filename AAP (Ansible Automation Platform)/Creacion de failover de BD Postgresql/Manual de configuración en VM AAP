@@ -1,0 +1,38 @@
+Manual de creación de workflow para failover de un nodo productivo con postgresql hacia un nodo secundario.
+
+1. Crear un API token en AAP esto se encuentra en el portal web, el token debe ser de tipo write y se debe copiar para luego ser utilizado.
+
+2. Verifica el certificado para instalarlo en AAP como un trust certificate esto se hace de la siguiente manera:
+# cp /home/aap/aap/tls/extracted/pem/directory-hash/Ansible_Automation_Platform.pem /etc/pki/ca-trust/source/anchors/aap-ca.crt
+# update-ca-trust extract
+
+NOTA: La ubicación del archivo puede cambiar al igual que el nombre.
+
+3. Verificar comunicación hacia la plataforma de AAP con el comando: # curl -v https://aap27contenerizado.local.gt/api/controller/v2/
+
+4. Crear un script .py el cual se guardará en la ruta /opt/port-monitor/ con el nombre monitor.py
+
+5. Creamos un timer en /etc/systemd/system con el nombre de port-monitor.timer con el siguiente contenido: 
+
+[Unit]
+Description=Ejecutar monitoreo cada minuto
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Unit=port-monitor.service
+
+[Install]
+WantedBy=timers.target
+
+6. Creamos un servicio el cual el timer ejecutara cada minutos con el nombre port-monitor.service en la ruta /etc/systemd/system
+[Unit]
+Description=Monitoreo de puerto PostgreSQL
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /opt/port-monitor/monitor.py
+
+7. Podemos monitorear si existe algun warning o error en /var/log/port-monitor.logs
+

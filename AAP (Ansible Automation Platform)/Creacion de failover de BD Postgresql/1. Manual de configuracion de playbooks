@@ -1,0 +1,117 @@
+1. Se deben crear tres playbooks en el repositorio git o local donde se obtienen los playbooks
+2. El primer playbook se debe llamar: verificacion_node1.yml con el siguiente contenido:
+---
+- name: Verificar y reiniciar servicio PostgreSQL
+  hosts: node1
+  become: yes
+
+  vars:
+    pg_port: 5432
+    pg_service: postgresql-18
+
+  tasks:
+  - name: 1. Verificar si el puerto 5432 está escuchando inicialmente
+    ansible.builtin.wait_for:
+      host: 127.0.0.1
+      port: "{{ pg_port }}"
+      state: started
+      timeout: 5
+    ignore_errors: yes
+    register: estado_puerto_inicial
+
+  - name: Mostrar estado inicial del puerto
+    ansible.builtin.debug:
+      msg: "El puerto {{ pg_port }} está {{ 'ACTIVO' if estado_puerto_inicial is succeeded else 'INACTIVO o inaccesible' }} antes del reinicio."
+
+  - name: 2. Obtener el estado de los servicios del sistema
+    ansible.builtin.service_facts:
+
+
+  - name: Verificar si el servicio de PostgreSQL está activo y ejecutándose
+    ansible.builtin.debug:
+      msg: >-
+        El servicio {{ pg_service }} está actualmente: {{ ansible_facts.services[pg_service + '.service'].state | default('NO ENCONTRADO') }}
+
+  - name: 3. Reiniciar el servicio de PostgreSQL
+    ansible.builtin.service:
+      name: "{{ pg_service }}"
+      state: restarted
+
+  - name: 4. Validar nuevamente que el puerto 5432 esté arriba tras el reinicio
+    ansible.builtin.wait_for:
+      host: 127.0.0.1
+      port: "{{ pg_port }}"
+      state: started
+      delay: 2 # Espera 2 segundos antes de empezar a comprobar
+      timeout: 30 # Falla el playbook si tras 30 segundos el puerto no levanta
+    register: estado_puerto_final
+
+  - name: Confirmación final
+    ansible.builtin.debug:
+      msg: "Éxito: PostgreSQL reiniciado y el puerto {{ pg_port }} está arriba y escuchando."
+
+3. El segundo playbook se debe llamar: reinicio_monitore.yml con el siguiente contenido:
+---
+- name: Reiniciar timer de monitoreo de puerto en RHEL
+  hosts: monitor_server
+  become: yes
+  tasks:
+  - name: Habilitar e iniciar el timer en RHEL
+    ansible.builtin.systemd_service:
+      name: port-monitor.timer
+      enabled: yes
+      state: started
+      daemon_reload: yes
+
+4. El tercer playbook se debe llamar: failover_node2.yml con el siguiente contenido:
+---
+- name: Failover de PostgreSQL 18 
+  hosts: node2
+  become: yes
+  gather_facts: no
+
+  vars:
+    pg_service: postgresql-18
+    pg_db_user: keycloak
+    pg_user: postgres
+    pg_db: keycloak
+
+  tasks:
+  - name: "PASO 1 (COB): Consultar último WAL reproducido"
+    community.postgresql.postgresql_query:
+      login_db: "{{ pg_db_user }}"
+      login_user: "{{ pg_user }}"
+      query: "SELECT pg_last_wal_replay_lsn() AS last_lsn, pg_last_xact_replay_timestamp() AS last_tx_time;"
+    become_user: "{{ pg_user }}"
+    register: cob_wal_status
+
+  - name: Mostrar estado final del WAL recibido en COB
+    ansible.builtin.debug:
+      msg: "Último LSN y Timestamp en COB: {{ cob_wal_status.query_result[0] }}"
+
+  - name: "PASO 2 (COB): Promover instancia COB a nuevo Primario"
+    community.postgresql.postgresql_query:
+      login_db: "{{ pg_db_user }}"
+      login_user: "{{ pg_user }}"
+      query: "SELECT pg_promote();"
+    become_user: "{{ pg_user }}"
+    register: promote_result
+
+  - name: "PASO 3 (COB): Validar que COB ya no está en modo recuperación (esperado: False)"
+    community.postgresql.postgresql_query:
+      login_db: "{{ pg_db_user }}"
+      login_user: "{{ pg_user }}"
+      query: "SELECT pg_is_in_recovery() AS in_recovery;"
+    become_user: "{{ pg_user }}"
+    register: recovery_status
+    until: recovery_status.query_result[0].in_recovery == false
+    retries: 10
+    delay: 2
+
+  - name: Confirmación final de nuevo Primario
+    ansible.builtin.debug:
+      msg: "FAILOVER EXITOSO: COB promovido correctamente. pg_is_in_recovery() = {{ recovery_status.query_result[0].in_recovery }}"
+
+5. Se debe editar el archivo de requierements.yml en la ruta collections/requirements.yml y agregar la siguiente línea al final del archivo:
+- name: community.postgresql
+

@@ -1,0 +1,13 @@
+1. En el portal de Ansible Automation Platform se debe crear lo siguiente:
+
+1.1 Se debe sincronizar el proyeecto de GIT
+1.2 Se debe crear un inventario para los nodos a interactuar
+1.3 Se debe crear los nodos: nodo_prod, nodo_cont y vm_monitore (VM de AAP)
+1.4 Se debe crear las credenciales de los tres nodos anteriores
+1.5 Se debe crear las Plantillas para los playbooks utilizando las credenciales, inventario y playbooks creados 
+
+2. Se debe crear un workflow con el siguiente flujo:
+
+Start -> Verificación_node1 -> Fail -> Failover_de_BD
+                            |__Success -> Reinicio_de_monitoreo 
+
